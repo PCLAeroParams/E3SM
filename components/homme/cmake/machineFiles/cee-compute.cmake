@@ -3,7 +3,12 @@
 #
 SET (CMAKE_Fortran_COMPILER mpif90 CACHE FILEPATH "")
 SET (CMAKE_C_COMPILER mpicc CACHE FILEPATH "")
-SET (CMAKE_CXX_COMPILER mpicxx CACHE FILEPATH "")
+# C++ goes through icpx: Kokkos 5 rejects classic icpc (see the wrapper).
+# Fortran stays ifort, so ~/netcdf-intel's Fortran modules still work.
+SET (CMAKE_CXX_COMPILER ${CMAKE_CURRENT_LIST_DIR}/cee-compute-mpicxx-icpx CACHE FILEPATH "")
+# ifort links the executables; HOMME probes -cxxlib with the C++ compiler,
+# which icpx may reject.  Preset the probe result so ifort still gets it.
+SET (CXXLIB_SUPPORTED TRUE CACHE BOOL "")
 
 SET (WITH_PNETCDF FALSE CACHE FILEPATH "")
 message(STATUS "  setting NETCDF_DIR=$ENV{NETCDF_ROOT}")
@@ -27,5 +32,6 @@ SET (HOMME_FIND_BLASLAPACK TRUE CACHE BOOL "")
 message(STATUS " adding intel debug flags")
 SET (ADD_Fortran_FLAGS "-debug -traceback" CACHE STRING "")
 SET (ADD_C_FLAGS       "-debug -diag-disable=10441 -traceback" CACHE STRING "")
-SET (ADD_CXX_FLAGS     "-debug -diag-disable=10441 -traceback" CACHE STRING "")
+# icpx: classic-icc flags dropped; same warning suppression as ghci-intel.cmake
+SET (ADD_CXX_FLAGS     "-Wno-overriding-option" CACHE STRING "")
 #endif()

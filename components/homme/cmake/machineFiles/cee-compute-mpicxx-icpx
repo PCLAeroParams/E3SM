@@ -1,0 +1,6 @@
+#!/bin/bash
+# Open MPI's mpicxx with icpx (Intel LLVM) as the backend C++ compiler.
+# Kokkos 5 (EKAT, since the 2026-11-30 E3SM sync) rejects classic icpc.
+# Used as CMAKE_CXX_COMPILER by cee-compute.cmake, so configure and build
+# don't depend on OMPI_CXX being set in the shell.
+OMPI_CXX=icpx exec mpicxx "$@"
