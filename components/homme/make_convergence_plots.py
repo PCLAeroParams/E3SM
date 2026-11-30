@@ -88,7 +88,8 @@ def horizontal_convergence(files=HORIZ_FILES,
 
 
 def vertical_convergence(files=VERT_FILES,
-                         output='convergence_vertical_vt.pdf'):
+                         output='convergence_vertical_vt.pdf',
+                         ref_order=2):
     pts = []                                                # (nlev, err)
     for fn, nlev_expected in files:
         with xr.open_dataset(fn, decode_timedelta=False) as ds:
@@ -111,10 +112,11 @@ def vertical_convergence(files=VERT_FILES,
     ys = np.array([p[1] for p in pts])
     ax.loglog(xs, ys, 'o-', color='C0', lw=2, ms=8,
               label='partmcsl $Q_5$')
-    # second-order reference through the second-coarsest point (nlev=64)
+    # reference slope through the second-coarsest point (nlev=64); 2 for
+    # PPM, 1 for the PARTMCSL_VERT_FRAC_REMAP fraction remap
     ref_i = 1
-    ax.loglog(xs, ys[ref_i] * (xs[ref_i] / xs) ** 2,
-              'k--', alpha=0.5, label='slope $-2$')
+    ax.loglog(xs, ys[ref_i] * (xs[ref_i] / xs) ** ref_order,
+              'k--', alpha=0.5, label=f'slope $-{ref_order}$')
     ax.set_xticks(xs); ax.set_xticklabels([str(int(x)) for x in xs])
     ax.set_xlabel('nlev (vertical levels)')
     ax.set_ylabel(r'$\|Q_5 - Q_{\rm exact}\|_{L^2}\,/\,'

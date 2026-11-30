@@ -1716,8 +1716,9 @@ end subroutine check_gfr_partmcsl_subcell_map
   ! independent of tracer profile and of PPM/limiter.  s(l, k) is the
   ! fraction of the air mass in Lagrangian layer k at t^n that lands inside
   ! Eulerian destination layer l at t^{n+1}.  Columns of s (fixed k) sum
-  ! to 1 when the column endpoints match (sum(dp_lagr) = sum(dp_dst));
-  ! both properties are checked here and violations abort.
+  ! to 1 when the column endpoints match (sum(dp_lagr) = sum(dp_dst)),
+  ! and the overlaps arriving in each destination tile it exactly.  All
+  ! three properties are checked here and violations abort.
   !
   ! This is the vertical mirror of the horizontal arrival-tiling
   ! src_frac(si -> dj); use it wherever an aerosol-particle payload needs
@@ -1738,6 +1739,8 @@ end subroutine check_gfr_partmcsl_subcell_map
     ! shows up in the bottom source's sum divided by its (small) dp_lagr.
     real(real_kind), parameter :: frac_sum_tol = 1.0e-8_real_kind
     real(real_kind) :: P_lagr(nlevp), P_dst(nlevp)
+    ! arrived(l) = Sum_k overlap(l, k), the pressure thickness landing in l
+    real(real_kind) :: arrived(nlev), overlap
     integer :: k, l, l_start
 
     P_lagr(1) = zero
@@ -1760,6 +1763,7 @@ end subroutine check_gfr_partmcsl_subcell_map
     endif
 
     s = zero
+    arrived = zero
     l_start = 1
     do k = 1, nlev
       do l = l_start, nlev
@@ -1771,8 +1775,9 @@ end subroutine check_gfr_partmcsl_subcell_map
           cycle
         endif
         if (P_dst(l) >= P_lagr(k+1)) exit  ! all further l are above source k
-        s(l, k) = (min(P_lagr(k+1), P_dst(l+1)) - max(P_lagr(k), P_dst(l))) &
-                  / dp_lagr(k)
+        overlap = min(P_lagr(k+1), P_dst(l+1)) - max(P_lagr(k), P_dst(l))
+        s(l, k) = overlap / dp_lagr(k)
+        arrived(l) = arrived(l) + overlap
       enddo
     enddo
 
@@ -1782,6 +1787,16 @@ end subroutine check_gfr_partmcsl_subcell_map
         write(iulog,*) 'partmcsl_vertical_partition: total frac = ', sum(s(:, k)), &
           ' at source level k = ', k
         call abortmp('partmcsl_vertical_partition: source fractions do not sum to 1.')
+      endif
+    enddo
+
+    ! Sum_k overlap(l, k) / dp_dst(l) = 1 for every destination layer l
+    ! (paper assertion (d)): arrivals tile each Eulerian layer.
+    do l = 1, nlev
+      if (abs(arrived(l) / dp_dst(l) - one) > frac_sum_tol) then
+        write(iulog,*) 'partmcsl_vertical_partition: arrived / dp_dst = ', &
+          arrived(l) / dp_dst(l), ' at destination level l = ', l
+        call abortmp('partmcsl_vertical_partition: arrivals do not tile the destination layer.')
       endif
     enddo
   end subroutine partmcsl_vertical_partition
