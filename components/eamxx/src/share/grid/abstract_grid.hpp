@@ -46,6 +46,11 @@ public:
   using gid_view_h                     = Field::view_host_t<const gid_type *>;
   template <typename T> using strmap_t = std::map<std::string, T>;
 
+  // Describes the type of vertical configuration.
+  //   Model:    vertical levels are model levels (LEV = midpoints, ILEV = interfaces)
+  //   Pressure: vertical levels are at arbitrary pressure coordinates (LEVP)
+  enum class VKind { Model, Pressure };
+
   // Constructor(s) & Destructor
   AbstractGrid(const std::string &name, const GridType type, const int num_local_dofs,
                const int num_vertical_lev, const ekat::Comm &comm);
@@ -81,9 +86,9 @@ public:
   // Native layout of a dof. This is the natural way to index a dof in the grid.
   // E.g., for a scalar 2d field on a SE grid, this will be (nelem,np,np),
   //       for a vector 3d field on a Point grid it will be (ncols,vector_dim,nlevs)
-  FieldLayout get_vertical_layout(const bool midpoints) const;
+  FieldLayout get_vertical_layout(const FieldTag vtag) const;
   FieldLayout
-  get_vertical_layout(const bool midpoints, const int vector_dim,
+  get_vertical_layout(const FieldTag vtag, const int vector_dim,
                       const std::string &vec_dim_name = e2str(FieldTag::Component)) const;
   virtual FieldLayout get_2d_scalar_layout() const                                = 0;
   virtual FieldLayout get_2d_vector_layout(const int vector_dim,
@@ -91,11 +96,11 @@ public:
   virtual FieldLayout
   get_2d_tensor_layout(const std::vector<int> &cmp_dims,
                        const std::vector<std::string> &cmp_dims_names) const      = 0;
-  virtual FieldLayout get_3d_scalar_layout(const bool midpoints) const            = 0;
-  virtual FieldLayout get_3d_vector_layout(const bool midpoints, const int vector_dim,
+  virtual FieldLayout get_3d_scalar_layout(const FieldTag vtag) const             = 0;
+  virtual FieldLayout get_3d_vector_layout(const FieldTag vtag, const int vector_dim,
                                            const std::string &vec_dim_name) const = 0;
   virtual FieldLayout
-  get_3d_tensor_layout(const bool midpoints, const std::vector<int> &cmp_dims,
+  get_3d_tensor_layout(const FieldTag vtag, const std::vector<int> &cmp_dims,
                        const std::vector<std::string> &cmp_dims_names) const = 0;
 
   // Some shortcut versions of the above ones, where the name of the vector/tensor
@@ -103,8 +108,8 @@ public:
   FieldLayout get_2d_vector_layout(const int vector_dim) const;
   FieldLayout get_2d_tensor_layout(const std::vector<int> &cmp_dims) const;
 
-  FieldLayout get_3d_vector_layout(const bool midpoints, const int vector_dim) const;
-  FieldLayout get_3d_tensor_layout(const bool midpoints, const std::vector<int> &cmp_dims) const;
+  FieldLayout get_3d_vector_layout(const FieldTag vtag, const int vector_dim) const;
+  FieldLayout get_3d_tensor_layout(const FieldTag vtag, const std::vector<int> &cmp_dims) const;
 
   // Use the input template to create an equivalent layout on this grid
   FieldLayout equivalent_layout(const FieldLayout &template_layout) const;
@@ -115,8 +120,15 @@ public:
     return m_num_vert_levs;
   }
 
+  VKind get_vkind() const { return m_vkind; }
+
   // Whether this grid contains unique dof GIDs
   bool is_unique() const;
+
+  // Whether the other grid has the same dof GIDs as this one, in the same order, on
+  // every rank. The grids need not be the same object, nor have the same nlevs.
+  // NOTE: this is a collective call, and all ranks get the same answer
+  bool has_same_gids_as (const AbstractGrid& other) const;
 
   // Check if the input layout is compatible with this grid
   bool is_valid_layout(const FieldLayout &layout) const;
@@ -162,21 +174,20 @@ public:
   // Get geometry-related fields
   Field get_geometry_data(const std::string &name) const;
 
-  // Create geometry data, throws if already existing. Returns writable field
-  Field create_geometry_data(const FieldIdentifier &fid, const int pack_size = 1);
-  Field
-  create_geometry_data(const std::string &name, const FieldLayout &layout,
-                       const ekat::units::Units &units = ekat::units::Units::invalid(),
-                       const DataType data_type = DataType::RealType, const int pack_size = 1)
-  {
-    return create_geometry_data(FieldIdentifier(name, layout, units, this->name(), data_type),
-                                pack_size);
-  }
-
-  // Sets pre-existing field as geometry data.
-  // NOTE: setter is const, since we do allow adding new data even if grid is const
+  // Create geometry data, throws if already existing. Returned field is writable
+  // NOTE: the methods are const, since we do allow adding new data to grids.
   //       E.g., this allows atm procs to define coordinate vars for dimensions
-  //       peculiar to that process
+  //       peculiar to that process.
+  template<typename ST>
+  Field create_geometry_data(const std::string &name, const FieldLayout &layout,
+                             const ekat::units::Units &units = ekat::units::Units::invalid(),
+                             const int pack_size = 1) const
+  {
+    return create_geometry_data(name,layout,units,get_data_type<ST>(),pack_size);
+  }
+  Field create_geometry_data(const std::string &name, const FieldLayout &layout,
+                             const ekat::units::Units &units = ekat::units::Units::invalid(),
+                             const DataType data_type = DataType::RealType, const int pack_size = 1) const;
   void set_geometry_data(const Field &f) const;
   void delete_geometry_data(const std::string &name);
 
@@ -194,18 +205,42 @@ public:
   virtual std::shared_ptr<AbstractGrid> clone(const std::string &clone_name,
                                               const bool shallow) const = 0;
 
-  // Allows to change the number of vertical levels associated with this grid.
-  void reset_num_vertical_lev(const int num_vertical_lev);
+  // Allows to change the number of vertical levels and kind associated with this grid.
+  void reset_vertical_configuration(const int num_vertical_lev, const VKind vkind);
 
   // Get a list of GIDs that are unique across all ranks in the grid comm. That is,
   // if a dof is present on 2+ ranks, it will (globally) appear just once in the
   // view returned by this method.
   std::vector<gid_type> get_unique_gids() const;
 
-  // Get/set IO auxiliary grids. See comments below (for m_aux_grids) for an explanation.
-  std::shared_ptr<AbstractGrid> get_aux_grid(const std::string &data_layout) const;
-  void set_aux_grid(const std::string &data_layout, const std::shared_ptr<AbstractGrid> &aux_grid);
-  std::vector<std::string> get_aux_grids_keys() const;
+  // Some grids have distinct dofs that represent the same point (we call them 'replicated').
+  // E.g., on a SE grid, a point on the boundary of two elements is stored by both elements
+  // (with the same value of any field). The 'unique grid' of a grid is the grid where
+  // replicated dofs are collapsed, so that each point appears exactly once. For a grid that
+  // has no replicated dofs, the unique grid is the grid itself.
+  //
+  // The unique grid is set together with the gids that the dofs of this grid have on it:
+  //  - set_unique_grid: set the unique grid, as well as the gids of this grid's dofs on it
+  //    (a field with the same length as dofs_gids). The unique grid must itself be unique,
+  //    and have the same vertical configuration (number of levels and kind) as this grid.
+  //    Typically called by the grids manager that builds this grid.
+  //    NOTE: if the vertical configuration of this grid is reset, the unique grid is replaced
+  //          by a shallow clone, with the same vertical configuration.
+  //  - get_unique_grid: the unique grid (this grid, if none was set).
+  //  - get_unique_grid_gids: for each local dof of this grid, the gid of that dof on the
+  //    unique grid. Replicated dofs have the same entry. Only valid if a unique grid was set.
+  //    Note that this is NOT the dofs_gids of the unique grid: it has the same length as
+  //    this grid's dofs_gids, and the set of its values (across all ranks) is the set of
+  //    dofs_gids of the unique grid. E.g., for a 1d SE grid with 2 elements and np=2:
+  //
+  //      this grid    dofs_gids:        [0, 1, 2, 3]   0---1==2---3
+  //      this grid    unique grid gids: [0, 1, 1, 2]
+  //      unique grid  dofs_gids:        [0, 1, 2]      0---1---2
+  void set_unique_grid(const std::shared_ptr<AbstractGrid>& unique_grid,
+                       const Field& unique_grid_gids);
+  std::shared_ptr<const AbstractGrid> get_unique_grid() const;
+  std::shared_ptr<AbstractGrid>       get_unique_grid();
+  Field get_unique_grid_gids() const;
 
   // For each entry in the input list of GIDs, retrieve the process id that owns it
   std::vector<int> get_owners(const gid_view_h &gids) const;
@@ -276,6 +311,11 @@ protected:
   //       since it calls get_2d_scalar_layout.
   void create_dof_fields(const int scalar2d_layout_rank);
 
+  // Throws if vtag is incompatible with m_vkind:
+  //   - VKind::Model: accepts LEV and ILEV, rejects LEVP
+  //   - VKind::Pressure: accepts LEVP, rejects LEV and ILEV
+  void check_tag_vkind_compatibility(const FieldTag vtag) const;
+
   // The grid name and type
   GridType m_type;
   std::string m_name;
@@ -290,6 +330,9 @@ protected:
   int m_num_local_dofs;
   int m_num_global_dofs;
   int m_num_vert_levs;
+
+  // Vertical kind: Model (LEV/ILEV) or Pressure (LEVP)
+  VKind m_vkind = VKind::Model;
 
   // The global ID of each dof
   Field m_dofs_gids;
@@ -308,12 +351,13 @@ protected:
   mutable bool m_is_unique;
   mutable bool m_is_unique_computed = false;
 
-  // Auxiliary grids (if any). The map key is an 'output_data_layout' description.
-  // IO can use these grids to change the layout of the outputed fields on the fly.
-  // For now, the only use case is to save 'dynamics' grid fields using the 'physics_gll'
-  // grid (to save on storage). IO will rely on the grids manager to build a remapper
-  // from this grid to the requested aux grid
-  strmap_t<std::shared_ptr<AbstractGrid>> m_aux_grids;
+  // The unique grid, if different from this grid (nullptr means "this grid is unique").
+  // We store it (rather than building it on the fly) since it may carry data that
+  // only the grids manager knows how to set (e.g., geometry data).
+  std::shared_ptr<AbstractGrid> m_unique_grid;
+
+  // For each dof of this grid, its gid on the unique grid (only set together with m_unique_grid)
+  Field m_unique_grid_gids;
 
   // The map lid->idx
   Field m_lid_to_idx;
@@ -322,10 +366,6 @@ protected:
 
   // Mutable, for lazy calculation
   mutable std::map<gid_type, int> m_gid2lid;
-
-  // For thread safety in modifying mutable items (just in case someone ever runs this code in
-  // threaded regions)
-  mutable std::mutex m_mutex;
 
   // The MPI comm containing the ranks across which the global mesh is partitioned
   ekat::Comm m_comm;
