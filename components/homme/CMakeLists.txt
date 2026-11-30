@@ -135,6 +135,7 @@ OPTION(PARTMCSL_DIAG_MASS "Print tracer mass sums on FV (pg_data%q) and GLL (sta
 OPTION(PARTMCSL_SKIP_HORIZONTAL_ONLY "Skip only partmcsl_step_forward (horizontal transport); keep partmcsl_vertical_step and the pg_q permutes; A/B-only, attributes mass leak between the horizontal and vertical partmcsl steps" OFF)
 OPTION(PARTMCSL_SKIP_VERTICAL_ONLY "Skip only partmcsl_vertical_step; keep partmcsl_step_forward and the pg_q permutes; A/B-only, attributes mass leak between the horizontal and vertical partmcsl steps" OFF)
 OPTION(PARTMCSL_DIAG_TILING "Print arrival-tiling diagnostic at every partmcsl_step_forward call: Sum_si ov_area(si -> dj) / a_dst(dj) - 1 statistics per destination cell.  Reveals halo stencil truncation and forward-Euler geometry drift." OFF)
+OPTION(PARTMCSL_VERT_FRAC_REMAP "Vertical step remaps PartMCSL tracers with the piecewise-constant fraction partition s(l,k) from partmcsl_vertical_partition instead of remap1 (PPM); first order, tests the fractions particles will use" OFF)
 
 #by default we don't need cxx
 SET(HOMME_USE_CXX FALSE)

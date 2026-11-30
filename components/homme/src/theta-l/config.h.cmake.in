@@ -115,3 +115,6 @@
 
 /* Print arrival-tiling diagnostic every partmcsl_step_forward call. Reveals halo stencil truncation and forward-Euler geometry drift via Sum_si ov_area / a_dst - 1 statistics per destination. */
 #cmakedefine PARTMCSL_DIAG_TILING
+
+/* Vertical step remaps PartMCSL tracers with the fraction partition s(l,k) instead of remap1 (PPM). First order; tests the fractions particles will use. */
+#cmakedefine PARTMCSL_VERT_FRAC_REMAP

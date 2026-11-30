@@ -377,6 +377,11 @@ subroutine partmcsl_init(par, elem)
       fv_mesh%points, fv_mesh%subcell_area)
     
     if (par%masterproc) then
+#ifdef PARTMCSL_VERT_FRAC_REMAP
+      write(iulog,*) 'partmcsl: vertical remap = fraction partition (PARTMCSL_VERT_FRAC_REMAP)'
+#else
+      write(iulog,*) 'partmcsl: vertical remap = remap1, vert_remap_q_alg ', vert_remap_q_alg
+#endif
       write(iulog,*) 'partmcsl: exiting partmcsl_init'
     endif
     call t_stopf('partmcsl_init')
@@ -1577,27 +1582,37 @@ end subroutine check_gfr_partmcsl_subcell_map
   ! the vertical step 2nd-order in time, with no
   ! partmcsl-local eta_dot caching needed.
   !
-  ! ps_v and dp3d are sampled at FV cell centers by delegating to
-  ! gllfvremap's gfr_g2f_scalar -- sphere-area-weighted FV cell mean of
-  ! the GLL polynomial, using the cubed-sphere Jacobian.  Because dp is
-  ! a density (mass per unit area), the sphere-area mean preserves
-  ! per-column mass on the FV grid.  gfr_init must have been called
-  ! upstream (dcmip12_wrapper.F90 does this for the partmcsl tests).
+  ! dp3d is sampled at FV cell centers by delegating to gllfvremap's
+  ! gfr_g2f_scalar -- sphere-area-weighted FV cell mean of the GLL
+  ! polynomial, using the cubed-sphere Jacobian.  Because dp is a density
+  ! (mass per unit area), the sphere-area mean preserves per-column mass
+  ! on the FV grid.  gfr_init must have been called upstream
+  ! (dcmip12_wrapper.F90 does this for the partmcsl tests).
   !=====================================================================
 
   ! Column-local vertical transport for the partmcsl tracers.  For each
   ! owned (ie, ci) column:
-  !   1. Sample ps_v at the FV cell center to build the Eulerian
-  !      destination thickness dp_dst from analytic hybrid coords.
-  !   2. Sample dp3d(:,:,:,tl%np1) directly at the FV cell center as
+  !   1. Sample dp3d(:,:,:,tl%np1) directly at the FV cell center as
   !      the Lagrangian source thickness dp_lagr.
-  !   3. Convert mixing ratio to source-cell mass Qdp = pg_q * dp_lagr.
+  !   2. Compute p_s(t^{n+1}) from the Lagrangian column,
+  !      ps = hyai(1)*ps0 + sum(dp_lagr), and build the Eulerian
+  !      destination thickness dp_dst from the hybrid coords.
+  !      state%ps_v(np1) is not usable here: vertical_remap writes it only
+  !      after prim_step returns, so at this point it is stale.
+  !   3. Build the vertical mass-fraction partition s(l, k) (the paper's
+  !      s^V_kl).  partmcsl_vertical_partition aborts if the two column
+  !      masses disagree or if any source's fractions do not sum to 1.
+  !   4. Convert mixing ratio to source-cell mass Qdp = pg_q * dp_lagr.
   !      pg_q is the Lagrangian-preserved mixing ratio; its physical
   !      mass in the Lagrangian cell is pg_q * dp_lagr (compressed
   !      cells carry proportionally less mass at the same q).
-  !   4. Call remap1 with dp1=dp_lagr, dp2=dp_dst, alg=vert_remap_q_alg
-  !      -- same kernel and algorithm choice as the SL tracer path.
-  !   5. Convert back to mixing ratio: pg_q = Qdp / dp_dst.
+  !   5. Remap Qdp from dp_lagr to dp_dst:
+  !        default: remap1 with alg=vert_remap_q_alg (PPM) -- same kernel
+  !          and algorithm choice as the SL tracer path;
+  !        PARTMCSL_VERT_FRAC_REMAP: piecewise-constant remap from the
+  !          fractions, Qdp_new(l) = Sum_k s(l, k) * Qdp(k).  This is the
+  !          operator particles will be sampled from (first order).
+  !   6. Convert back to mixing ratio: pg_q = Qdp / dp_dst.
   !
   ! TODO: when the dcmip2012_test1_1 hard-coding is removed and partmcsl
   ! runs against real dynamics, the source of dp_lagr must change:
@@ -1619,14 +1634,14 @@ end subroutine check_gfr_partmcsl_subcell_map
     type(TimeLevel_t), intent(in)    :: tl
     real(real_kind),   intent(inout) :: pg_q(:, :, :, :)
 
-    real(real_kind) :: ps_fv(nphys_cell_per_elem)
-    ! gfr_g2f_scalar output buffers (gllfvremap flat cell order)
-    real(real_kind) :: ps_g(np, np, 1)
-    real(real_kind) :: ps_fv_gfr(nphys_cell_per_elem, 1)
+    real(real_kind) :: ps_fv
+    ! gfr_g2f_scalar output buffer (gllfvremap flat cell order)
     real(real_kind) :: dp_lagr_fv_gfr(nphys_cell_per_elem, nlev)
     real(real_kind) :: p_dst(nlevp)
     real(real_kind) :: dp_dst(1, 1, nlev), dp_lagr(1, 1, nlev)
     real(real_kind) :: Qdp(1, 1, nlev, pmcsl_nq)
+    ! s(l, k) is nlev x nlev: allocatable to keep it off the stack.
+    real(real_kind), allocatable :: s(:, :)
     integer :: ie, ci, k, t
 
     if (size(pg_q, 3) /= pmcsl_nq) then
@@ -1634,13 +1649,8 @@ end subroutine check_gfr_partmcsl_subcell_map
     endif
 
     call t_startf('partmcsl_vertical_step')
+    allocate(s(nlev, nlev))
     do ie = nets, nete
-      ps_g(:,:,1) = elem(ie)%state%ps_v(:,:,tl%np1)
-      call gfr_g2f_scalar(ie, elem(ie)%metdet, ps_g, ps_fv_gfr)
-      do ci = 1, nphys_cell_per_elem
-        ps_fv(ci) = ps_fv_gfr(gfr_to_partmcsl_ci(ci), 1)
-      enddo
-
       ! Lagrangian dp at FV cell centers, per level.  dp3d(:,:,:,tl%np1)
       ! is the floating-level thickness written by set_prescribed_wind
       ! (test_mod.F90:340-343); with midpoint_eta_dot_dpdn = .true. it
@@ -1649,16 +1659,27 @@ end subroutine check_gfr_partmcsl_subcell_map
                           elem(ie)%state%dp3d(:,:,:,tl%np1), dp_lagr_fv_gfr)
 
       do ci = 1, nphys_cell_per_elem
-        do k = 1, nlevp
-          p_dst(k) = hvcoord%hyai(k) * hvcoord%ps0 + hvcoord%hybi(k) * ps_fv(ci)
-        enddo
         do k = 1, nlev
-          dp_dst (1, 1, k) = p_dst(k+1) - p_dst(k)
           dp_lagr(1, 1, k) = dp_lagr_fv_gfr(gfr_to_partmcsl_ci(ci), k)
           if (dp_lagr(1, 1, k) <= 0) then
             call abortmp('partmcsl vertical: nonpositive dp_lagr; reduce dt or check dp3d.')
           endif
         enddo
+
+        ! p_s(t^{n+1}) from the Lagrangian column, so both columns hold
+        ! the same mass by construction.
+        ps_fv = hvcoord%hyai(1) * hvcoord%ps0 + sum(dp_lagr(1, 1, :))
+        do k = 1, nlevp
+          p_dst(k) = hvcoord%hyai(k) * hvcoord%ps0 + hvcoord%hybi(k) * ps_fv
+        enddo
+        do k = 1, nlev
+          dp_dst(1, 1, k) = p_dst(k+1) - p_dst(k)
+        enddo
+
+        ! Always built, so the column-mass and sum-to-one checks run
+        ! every step in both remap modes.
+        call partmcsl_vertical_partition(dp_lagr(1, 1, :), dp_dst(1, 1, :), s)
+
         do t = 1, pmcsl_nq
           do k = 1, nlev
             ! Physical mass in Lagrangian cell = mixing ratio * Lagrangian
@@ -1672,7 +1693,13 @@ end subroutine check_gfr_partmcsl_subcell_map
           enddo
         enddo
 
+#ifdef PARTMCSL_VERT_FRAC_REMAP
+        do t = 1, pmcsl_nq
+          Qdp(1, 1, :, t) = matmul(s, Qdp(1, 1, :, t))
+        enddo
+#else
         call remap1(Qdp, 1, pmcsl_nq, dp_lagr, dp_dst, vert_remap_q_alg)
+#endif
 
         do t = 1, pmcsl_nq
           do k = 1, nlev
@@ -1681,6 +1708,7 @@ end subroutine check_gfr_partmcsl_subcell_map
         enddo
       enddo
     enddo
+    deallocate(s)
     call t_stopf('partmcsl_vertical_step')
   end subroutine partmcsl_vertical_step
 
@@ -1688,14 +1716,15 @@ end subroutine check_gfr_partmcsl_subcell_map
   ! independent of tracer profile and of PPM/limiter.  s(l, k) is the
   ! fraction of the air mass in Lagrangian layer k at t^n that lands inside
   ! Eulerian destination layer l at t^{n+1}.  Columns of s (fixed k) sum
-  ! to 1 exactly by matched column endpoints (sum(dp_lagr) = sum(dp_dst)).
+  ! to 1 when the column endpoints match (sum(dp_lagr) = sum(dp_dst));
+  ! both properties are checked here and violations abort.
   !
   ! This is the vertical mirror of the horizontal arrival-tiling
   ! src_frac(si -> dj); use it wherever an aerosol-particle payload needs
   ! to know which destination layer(s) a source-layer parcel arrives in.
-  ! The gridded-tracer step in partmcsl_vertical_step uses PPM (remap1)
-  ! instead, which redistributes subgrid mass and does NOT produce these
-  ! fractions.
+  ! partmcsl_vertical_step uses it for the gridded tracers when built with
+  ! PARTMCSL_VERT_FRAC_REMAP; the default PPM remap (remap1) redistributes
+  ! subgrid mass and does NOT use these fractions.
   !
   ! Two-pointer sweep on cumulative pressure; O(nlev) total work per call
   ! (each source overlaps ~1-3 destinations in practice).
@@ -1703,6 +1732,11 @@ end subroutine check_gfr_partmcsl_subcell_map
     real(real_kind), intent(in)  :: dp_lagr(nlev)
     real(real_kind), intent(in)  :: dp_dst(nlev)
     real(real_kind), intent(out) :: s(nlev, nlev)
+    ! Column masses agree to roundoff when ps comes from sum(dp_lagr).
+    real(real_kind), parameter :: column_mass_tol = 1.0e-12_real_kind
+    ! Looser than column_mass_tol: a column-mass mismatch at that tolerance
+    ! shows up in the bottom source's sum divided by its (small) dp_lagr.
+    real(real_kind), parameter :: frac_sum_tol = 1.0e-8_real_kind
     real(real_kind) :: P_lagr(nlevp), P_dst(nlevp)
     integer :: k, l, l_start
 
@@ -1719,6 +1753,12 @@ end subroutine check_gfr_partmcsl_subcell_map
       P_dst(k+1)  = P_dst(k)  + dp_dst(k)
     enddo
 
+    if (abs(P_dst(nlevp) - P_lagr(nlevp)) / P_lagr(nlevp) > column_mass_tol) then
+      write(iulog,*) 'partmcsl_vertical_partition: column mass Lagrangian ', &
+        P_lagr(nlevp), ' Eulerian ', P_dst(nlevp)
+      call abortmp('partmcsl_vertical_partition: Lagrangian and Eulerian column masses differ.')
+    endif
+
     s = zero
     l_start = 1
     do k = 1, nlev
@@ -1734,6 +1774,15 @@ end subroutine check_gfr_partmcsl_subcell_map
         s(l, k) = (min(P_lagr(k+1), P_dst(l+1)) - max(P_lagr(k), P_dst(l))) &
                   / dp_lagr(k)
       enddo
+    enddo
+
+    ! Sum_l s(l, k) = 1 for every source layer k (paper assertion (c)).
+    do k = 1, nlev
+      if (abs(sum(s(:, k)) - one) > frac_sum_tol) then
+        write(iulog,*) 'partmcsl_vertical_partition: total frac = ', sum(s(:, k)), &
+          ' at source level k = ', k
+        call abortmp('partmcsl_vertical_partition: source fractions do not sum to 1.')
+      endif
     enddo
   end subroutine partmcsl_vertical_partition
 

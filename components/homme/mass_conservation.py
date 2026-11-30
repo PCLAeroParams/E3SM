@@ -134,8 +134,13 @@ def horizontal_mass(files, output='mass_conservation_horiz.pdf'):
     print(f'wrote {output}')
 
 
-def vertical_mass(files, output='mass_conservation_vert.pdf'):
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
+def vertical_mass(files, output='mass_conservation_vert.pdf',
+                  single_panel=False):
+    if single_panel:
+        fig, ax1 = plt.subplots(figsize=(6.5, 4.5))
+        ax2 = None
+    else:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
     print('\nVertical Translation: mass ratio M(t)/M(0) '
           '(numerical vs analytic non-invariance under prescribed compressible flow)')
     print(f'{"nlev":>4}  {"t (s)":>6}  {"M_Q5/M0":>10}  {"M_analytic/M0":>14}  '
@@ -168,8 +173,9 @@ def vertical_mass(files, output='mass_conservation_vert.pdf'):
                          label='analytic $\\int q(\\eta,t)\\,d\\eta / '
                                '\\int q_{IC}\\,d\\eta$')
                 analytic_plotted = True
-            ax2.semilogy(t_sec, np.abs(r_Q5 - r_ana) + 1e-18,
-                         'o-', color=c, label=f'nlev={nlev}')
+            if ax2 is not None:
+                ax2.semilogy(t_sec, np.abs(r_Q5 - r_ana) + 1e-18,
+                             'o-', color=c, label=f'nlev={nlev}')
             for i in range(len(t_sec)):
                 print(f'{nlev:4d}  {t_sec[i]:6.0f}  {r_Q5[i]:10.6f}  '
                       f'{r_ana[i]:14.6f}  {abs(r_Q5[i]-r_ana[i]):10.2e}')
@@ -178,14 +184,15 @@ def vertical_mass(files, output='mass_conservation_vert.pdf'):
     ax1.set_title('Column mass ratio: numerical vs analytic')
     ax1.grid(True, alpha=0.3)
     ax1.legend(fontsize=8, loc='lower left')
-    ax2.set_xlabel('time (s)')
-    ax2.set_ylabel(r'$|M_{Q_5}/M_0 - M_{\rm analytic}/M_0|$')
-    ax2.set_title('Numerical departure from analytic mass ratio')
-    ax2.grid(True, which='both', alpha=0.3)
-    ax2.legend(fontsize=8)
-    fig.suptitle('Vertical Translation test — mass conservation '
-                 '(numerical drift matches analytic Jacobian; scheme conserves '
-                 'the Lagrangian-invariant mass)', fontsize=10)
+    if ax2 is not None:
+        ax2.set_xlabel('time (s)')
+        ax2.set_ylabel(r'$|M_{Q_5}/M_0 - M_{\rm analytic}/M_0|$')
+        ax2.set_title('Numerical departure from analytic mass ratio')
+        ax2.grid(True, which='both', alpha=0.3)
+        ax2.legend(fontsize=8)
+        fig.suptitle('Vertical Translation test — mass conservation '
+                     '(numerical drift matches analytic Jacobian; scheme '
+                     'conserves the Lagrangian-invariant mass)', fontsize=10)
     fig.tight_layout()
     fig.savefig(output, dpi=150)
     plt.close(fig)
@@ -200,11 +207,14 @@ def main():
                     help='VT sweep netcdfs (one per nlev)')
     ap.add_argument('--horiz-output', default='mass_conservation_horiz.pdf')
     ap.add_argument('--vert-output',  default='mass_conservation_vert.pdf')
+    ap.add_argument('--vert-single-panel', action='store_true',
+                    help='emit only the left (mass-ratio) panel')
     args = ap.parse_args()
     if args.horiz:
         horizontal_mass(args.horiz, args.horiz_output)
     if args.vert:
-        vertical_mass(args.vert, args.vert_output)
+        vertical_mass(args.vert, args.vert_output,
+                      single_panel=args.vert_single_panel)
 
 
 if __name__ == '__main__':
