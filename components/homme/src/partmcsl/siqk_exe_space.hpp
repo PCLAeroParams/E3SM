@@ -8,7 +8,7 @@ template <typename VT, typename ES> struct InExeSpace {
   typedef VT type;
 };
 template <typename VT> struct InExeSpace<VT, ko::HostSpace> {
-  typedef typename VT::HostMirror type;
+  typedef typename VT::host_mirror_type type;
 };
 
 } // namespace siqk

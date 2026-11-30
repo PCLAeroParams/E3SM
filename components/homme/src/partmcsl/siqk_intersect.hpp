@@ -243,9 +243,9 @@ void fill_normals (sh::Mesh<ko::HostSpace>& m) {
     for (Int iv = 0; iv < szslice(m.e); ++iv)
       if (m.e(ip,iv) == -1) break; else ++ne;
   // Fill.
-  Idxs::HostMirror en("en", nslices(m.e), szslice(m.e));
+  Idxs::host_mirror_type en("en", nslices(m.e), szslice(m.e));
   ko::deep_copy(en, -1);
-  Vec3s::HostMirror nml("nml", ne);
+  Vec3s::host_mirror_type nml("nml", ne);
   Int ie = 0;
   for (Int ip = 0; ip < nslices(m.e); ++ip)
     for (Int iv = 0; iv < szslice(m.e); ++iv)
@@ -332,8 +332,8 @@ public:
   typedef Real value_type;
 
   TestAreaOTKernel (const sh::Mesh<ko::HostSpace>& cm,
-                    const ConstVec3s::HostMirror& p_hm,
-                    const ConstIdxs::HostMirror& e_hm, const OctreeT& ot)
+                    const ConstVec3s::host_mirror_type& p_hm,
+                    const ConstIdxs::host_mirror_type& e_hm, const OctreeT& ot)
     : cm_(cm), ot_(ot)
   {
     { Vec3s p; resize_and_copy(p, p_hm); p_ = p; }
@@ -358,8 +358,8 @@ public:
 };
 
 template <typename geo> Real test_area_ot (
-  const ConstVec3s::HostMirror& cp, const ConstIdxs::HostMirror& ce,
-  const ConstVec3s::HostMirror& p, const ConstIdxs::HostMirror& e)
+  const ConstVec3s::host_mirror_type& cp, const ConstIdxs::host_mirror_type& ce,
+  const ConstVec3s::host_mirror_type& p, const ConstIdxs::host_mirror_type& e)
 {
   typedef Octree<geo, 10> OctreeT;
 

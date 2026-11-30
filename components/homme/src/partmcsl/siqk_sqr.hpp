@@ -200,8 +200,8 @@ class TestSphereToRefKernel {
 public:
   typedef Info value_type;
 
-  TestSphereToRefKernel (const ConstVec3s::HostMirror& p_hm,
-                         const ConstIdxs::HostMirror& e_hm,
+  TestSphereToRefKernel (const ConstVec3s::host_mirror_type& p_hm,
+                         const ConstIdxs::host_mirror_type& e_hm,
                          const Real tol = 1e1*std::numeric_limits<Real>::epsilon())
     : tol_(tol)
   {
@@ -251,8 +251,8 @@ public:
   }
 };
 
-inline Int test_sphere_to_ref (const ConstVec3s::HostMirror& p,
-                               const ConstIdxs::HostMirror& e) {
+inline Int test_sphere_to_ref (const ConstVec3s::host_mirror_type& p,
+                               const ConstIdxs::host_mirror_type& e) {
   TestSphereToRefKernel k(p, e);
   Info info;
   auto t = tic();

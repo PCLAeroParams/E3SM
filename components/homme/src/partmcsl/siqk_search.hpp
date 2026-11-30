@@ -87,17 +87,17 @@ public:
 
   // p is a 3xNp array of points. e is a KxNe array of elements. An entry <0 is
   // ignored. All <0 entries must be at the end of an element's list.
-  Octree (const ConstVec3s::HostMirror& p, const ConstIdxs::HostMirror& e,
+  Octree (const ConstVec3s::host_mirror_type& p, const ConstIdxs::host_mirror_type& e,
           const Options& o) {
     init(p, e, o);
   }
-  Octree (const ConstVec3s::HostMirror& p, const ConstIdxs::HostMirror& e) {
+  Octree (const ConstVec3s::host_mirror_type& p, const ConstIdxs::host_mirror_type& e) {
     Options o;
     init(p, e, o);
   }
 
   Octree() {}
-  void init (const ConstVec3s::HostMirror& p, const ConstIdxs::HostMirror& e) {
+  void init (const ConstVec3s::host_mirror_type& p, const ConstIdxs::host_mirror_type& e) {
     Options o;
     init(p, e, o);
   }
@@ -233,13 +233,13 @@ private:
     }
   };
 
-  void init (const ConstVec3s::HostMirror& p, const ConstIdxs::HostMirror& e,
+  void init (const ConstVec3s::host_mirror_type& p, const ConstIdxs::host_mirror_type& e,
              const Options& o) {
     if (nslices(e) == 0) return;
     // Get OT's bounding box.
     calc_bb(p, bb_);
     // Get elements' bounding boxes.
-    Vec6s::HostMirror ebbs("ebbs", nslices(e));
+    Vec6s::host_mirror_type ebbs("ebbs", nslices(e));
     calc_bb(p, e, ebbs);
     // Static element lists for work. Each level has active work space.
     std::vector<Int> buf(max_depth_*nslices(e));
@@ -261,7 +261,7 @@ private:
 
   Int init_r (const Int depth, // Tree's depth at this point, including root.
               const BoundingBox& nbb, // My bounding box.
-              const ConstVec6s::HostMirror& ebbs, // All elements' bounding boxes.
+              const ConstVec6s::host_mirror_type& ebbs, // All elements' bounding boxes.
               const Options& o, // Options controlling construct of the tree.
               IntList& es, // List of elements in my bounding box.
               IntList& wrk, // Work space to store working element lists.
